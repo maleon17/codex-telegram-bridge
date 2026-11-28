@@ -40,6 +40,7 @@ from tenant_exchange import (ExchangeRefusal, open_absolute_file, process_tenant
                              process_tenant_title_queue, receive_inbox_file, RENAME_JSON)
 from codex_rename_session_mcp import validate_title
 from tenant_delegate_exchange import process_tenant_delegate_queue
+import people
 
 
 EDIT_THROTTLE_S = 1.3
@@ -527,6 +528,10 @@ def active_delegate_tenant(chat_id):
 
 def load_whitelist():
     result = {str(OWNER_ID)}
+    registry_ids = people.allowed_ids()
+    if registry_ids is not None:
+        result.update(registry_ids)
+        return result
     try:
         raw = WHITELIST_FILE.read_text(encoding="utf-8")
         result.update(part.strip() for part in raw.replace("\n", ",").split(",") if part.strip())

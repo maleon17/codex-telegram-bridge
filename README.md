@@ -79,7 +79,7 @@ The installer checks your bot token with Telegram, then asks for your Telegram I
 
 ## Letting other people in
 
-Put their numeric Telegram IDs into `whitelist.txt` (one per line or comma-separated) — no restart needed. On their first message the bot walks them through Codex's own device-code login; nobody ever pastes credentials into the chat.
+Put their numeric Telegram IDs into `whitelist.txt` (one per line or comma-separated) — no restart needed. When a shared people registry is present, its enabled entries are used instead of `whitelist.txt`; `BRIDGE_PEOPLE_FILE` overrides the registry path. On their first message the bot walks them through Codex's own device-code login; nobody ever pastes credentials into the chat.
 
 Every additional user gets a separate Codex account, App Server, threads, limits and settings under `accounts/<telegram_id>/`. Removing an ID blocks new messages; their data stays on disk until you delete it.
 
@@ -87,9 +87,9 @@ Every additional user gets a separate Codex account, App Server, threads, limits
 
 ### Optional Unix tenant mode
 
-The mode is off by default. With the root-owned `tenant-provision` and `tenant-run` helpers (installed by the opt-in installer in the [core repository](https://github.com/maleon17/telegram-ai-core/tree/main/isolation), see its README), set `BRIDGE_ISOLATION=on` and a comma-separated `ISOLATED_TENANTS` list in the service environment. The bridge provisions selected tenants and launches their Codex App Servers through `sudo -n tenant-run` as the tenant's Unix user. If a helper refuses, the request stops and the user receives an error; the bridge does not start Codex under its own account. `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` override helper paths for testing.
+The mode is off by default. With the root-owned `tenant-provision` and `tenant-run` helpers (installed by the opt-in installer in the [core repository](https://github.com/maleon17/telegram-ai-core/tree/main/isolation), see its README), set `BRIDGE_ISOLATION=on` in the service environment. Enabled people in the shared registry are isolated by default, except the owner. `ISOLATED_TENANTS` adds IDs to the isolation list and remains the only source when the registry is absent; `BRIDGE_ISOLATION_EXEMPT` is a comma-separated emergency exemption list. The bridge provisions selected tenants and launches their Codex App Servers through `sudo -n tenant-run` as the tenant's Unix user. If a helper refuses, the request stops and the user receives an error; the bridge does not start Codex under its own account. `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` override helper paths for testing.
 
-An isolated tenant's working directory is under its `workspace/`; `/workspace` stores a relative path there. The bridge does not open the tenant's Codex home for account status or sessions: account and limit requests, and `thread/list` for `/sessions` and `/resume`, go through that tenant's App Server. For an ordinary tenant, the delegate runs under the same Unix user with `--kind main --product delegate` and a separate `.codex-delegate` home. The owner's delegate retains the helper's separate `delegate` kind. Existing tenants outside the list retain the previous behavior.
+An isolated tenant's working directory is under its `workspace/`; `/workspace` stores a relative path there. The bridge does not open the tenant's Codex home for account status or sessions: account and limit requests, and `thread/list` for `/sessions` and `/resume`, go through that tenant's App Server. For an ordinary tenant, the delegate runs under the same Unix user with `--kind main --product delegate` and a separate `.codex-delegate` home. The owner's delegate retains the helper's separate `delegate` kind.
 
 The bridge keeps its persona and MCP policy in `tenant_control/<tenant>/` (private to the bridge; `BRIDGE_TENANT_CONTROL_DIR` can relocate it). Delegate policy is in the `delegate/` subdirectory. On each App Server launch the bridge restores copies in the tenant's exchange directory (`persona.md` / `mcp.json` for the main runtime; `persona.delegate.md` / `mcp.delegate.json` for the delegate) and supplies the persona as App Server `developerInstructions`. The bridge passes its isolated MCP allowlist using `-c` (together with `features.apps=false`, which turns off the built-in ChatGPT connectors server `codex_apps` that otherwise loads with any ChatGPT login) and checks the effective server names, commands, arguments, environment and tool timeout before and after App Server initialization.
 
@@ -166,6 +166,8 @@ CODEX_CWD=/home/your-user
 CODEX_SANDBOX=workspace-write
 CODEX_BOT_STATE_FILE=/absolute/path/state.json
 CODEX_BOT_WHITELIST_FILE=/absolute/path/whitelist.txt
+BRIDGE_PEOPLE_FILE=/absolute/path/people.json
+BRIDGE_ISOLATION_EXEMPT=
 CODEX_BOT_ACCOUNTS_DIR=/absolute/path/accounts
 CODEX_BOT_RESTART_FILE=/absolute/path/restart.request
 ```
@@ -178,7 +180,7 @@ Runtime files (all git-ignored; treat `.env` and `accounts/` as secrets, stop th
 |---|---|
 | `.env` | Bot token and settings |
 | `state.json` | Thread IDs, preferences, usage |
-| `whitelist.txt` | Allowed Telegram users |
+| `whitelist.txt` | Allowed Telegram users when no shared registry is present |
 | `accounts/` | Per-user Codex homes |
 
 Optional `.env` keys: `TELEGRAM_API_URL` (local Bot API), `CLAUDE_TELEGRAM_BRIDGE_DIR` (if the Claude bridge is not found automatically), `INCOMING_FILE_MAX_BYTES`, `FILE_SEND_MAX_BYTES`.

@@ -89,11 +89,14 @@ feeds into its own queue, then prints the answer. It is optional.
 `.env` (see `.env.example`) holds the bot token, owner id, default workspace,
 default sandbox (`read-only` / `workspace-write` / `danger-full-access`), and
 paths for the state file, whitelist, per-account data dir, and restart-request
-file. `setup.sh` generates `.env` and the systemd unit.
+file. `setup.sh` generates `.env` and the systemd unit. If a shared people
+registry is present, enabled entries there replace the local `whitelist.txt`;
+the owner remains allowed. `BRIDGE_PEOPLE_FILE` overrides the registry path.
+Without the registry, the local whitelist remains in use.
 
 ### Optional Unix tenant isolation
 
-`BRIDGE_ISOLATION=on` enables the mode for the comma-separated IDs in `ISOLATED_TENANTS`; it is off by default. The separately installed root-owned `tenant-provision` and `tenant-run` helpers create tenant homes and launch `codex app-server` under each selected tenant's Unix account. Their paths can be overridden with `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` for tests. Provision or launch refusal is fatal for that request. No bridge-user fallback is allowed.
+`BRIDGE_ISOLATION=on` isolates enabled people in the shared registry except the owner; it is off by default. `ISOLATED_TENANTS` adds comma-separated IDs and remains the only source without the registry. `BRIDGE_ISOLATION_EXEMPT` lists comma-separated IDs to exempt in an emergency. The separately installed root-owned `tenant-provision` and `tenant-run` helpers create tenant homes and launch `codex app-server` under each selected tenant's Unix account. Their paths can be overridden with `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` for tests. Provision or launch refusal is fatal for that request. No bridge-user fallback is allowed.
 
 For selected tenants, workspace state is relative to the tenant's `workspace/` and turn/thread `cwd` is absolute inside it. Login, account status and limits use App Server requests under the tenant UID. `/sessions` and `/resume` use `thread/list` instead of scanning the tenant's Codex home. An ordinary tenant's delegated App Server uses the same UID with `--kind main --product delegate` and its own `.codex-delegate` home; the owner retains a separate `delegate` kind. Bridge-owned persona and MCP policy live in private `tenant_control/<id>/` (override root with `BRIDGE_TENANT_CONTROL_DIR`), with delegate policy below `delegate/`. Main copies in the shared exchange are `persona.md` and `mcp.json`; delegate copies are `persona.delegate.md` and `mcp.delegate.json`. The persona is supplied through `developerInstructions` on `thread/start` and `thread/resume`. The isolated MCP allowlist is supplied by `-c` and checked against effective names, commands, arguments, environment and timeout before launch and after App Server initialization.
 
@@ -130,7 +133,7 @@ To give the bridged assistant a personality or house rules, put an `AGENTS.md`
 in the Codex home or the workspace — see `personality.example.md` in this repo
 for a starting point.
 
-Multi-account: a whitelist file gates access; each non-owner user gets an
+Multi-account: the shared registry or fallback whitelist gates access; each non-owner user gets an
 isolated `CODEX_HOME` under the accounts dir with its own `codex login`.
 Every tenant's persona carries a short workspace rule: work inside the
 tenant's own working folder rather than the home directory, and move the

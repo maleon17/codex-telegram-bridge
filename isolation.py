@@ -10,10 +10,12 @@ import threading
 import sys
 from pathlib import Path
 from tenant_exchange import open_absolute_dir
+import people
 
 
 BRIDGE_ISOLATION = os.environ.get("BRIDGE_ISOLATION", "off")
 ISOLATED_TENANTS = frozenset(x.strip() for x in os.environ.get("ISOLATED_TENANTS", "").split(",") if x.strip())
+BRIDGE_ISOLATION_EXEMPT = frozenset(x.strip() for x in os.environ.get("BRIDGE_ISOLATION_EXEMPT", "").split(",") if x.strip())
 BRIDGE_TENANT_PROVISION = os.environ.get("BRIDGE_TENANT_PROVISION", "/usr/local/sbin/tenant-provision")
 BRIDGE_TENANT_RUN = os.environ.get("BRIDGE_TENANT_RUN", "/usr/local/sbin/tenant-run")
 _cache = {}
@@ -42,7 +44,10 @@ def tenant_target(chat_id):
 
 def tenant_isolated(chat_id):
     tenant_id, _ = tenant_identity(chat_id)
-    return BRIDGE_ISOLATION == "on" and tenant_id in ISOLATED_TENANTS
+    # Owner isolation needs direct admin MCP support and is handled separately.
+    return (BRIDGE_ISOLATION == "on" and tenant_id != os.environ.get("OWNER_ID")
+            and tenant_id not in BRIDGE_ISOLATION_EXEMPT
+            and (tenant_id in ISOLATED_TENANTS or people.is_allowed(tenant_id)))
 
 
 def ensure_tenant(chat_id, kind=None):
