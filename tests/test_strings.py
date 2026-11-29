@@ -1,9 +1,34 @@
 import contextvars
 from collections import Counter
+import re
 from string import Formatter
 import unittest
 
 from strings import COMMAND_DESCRIPTIONS, STRINGS, current_language, t
+
+
+ALLOWED_IDENTICAL = {
+    "uk": {
+        # These are natural Ukrainian words and abbreviations shared with Russian.
+        "account_plan_line", "process_agent_label", "process_plan_label",
+        "process_result_label", "process_sleep_seconds", "thinking_placeholder",
+        "usage_context_line", "usage_plan_line",
+        # Bash and tool names are fixed; this line contains only a supplied summary.
+        "process_bash_label", "process_tool_label", "update_summary_line",
+    },
+    "kk": {
+        # Agent and Context are established loanwords in this catalog.
+        "process_agent_label", "usage_context_line",
+        # Bash and tool names are fixed; this line contains only a supplied summary.
+        "process_bash_label", "process_tool_label", "update_summary_line",
+    },
+    "de": {
+        # Agent and Plan are German words too; s is a unit abbreviation.
+        "process_agent_label", "process_plan_label", "process_sleep_seconds",
+        # Bash and tool names are fixed; this line contains only a supplied summary.
+        "process_bash_label", "process_tool_label", "update_summary_line",
+    },
+}
 
 
 class StringCatalogTests(unittest.TestCase):
@@ -48,6 +73,17 @@ class StringCatalogTests(unittest.TestCase):
                     source_fields = Counter(name for _, name, _, _ in formatter.parse(original) if name)
                     translated_fields = Counter(name for _, name, _, _ in formatter.parse(translated[key]) if name)
                     self.assertEqual(translated_fields, source_fields)
+                    if language in ("en", "de"):
+                        self.assertIsNone(re.search(r"[\u0400-\u04ff]", translated[key]))
+                    if language in ("uk", "kk") and key not in ALLOWED_IDENTICAL[language]:
+                        self.assertNotEqual(translated[key], original)
+                    if language == "de" and key not in ALLOWED_IDENTICAL["de"]:
+                        self.assertNotEqual(translated[key], STRINGS["en"][key])
+        for language, keys in ALLOWED_IDENTICAL.items():
+            reference = STRINGS["en"] if language == "de" else source
+            for key in keys:
+                with self.subTest(language=language, allowed_key=key):
+                    self.assertEqual(STRINGS[language][key], reference[key])
 
     def test_fresh_context_defaults_to_russian(self):
         self.assertEqual(
@@ -61,6 +97,14 @@ class StringCatalogTests(unittest.TestCase):
         for language, descriptions in COMMAND_DESCRIPTIONS.items():
             self.assertEqual(set(descriptions), source, language)
             self.assertTrue(all(3 <= len(value) <= 256 for value in descriptions.values()))
+            for command, description in descriptions.items():
+                with self.subTest(language=language, command=command):
+                    if language in ("en", "de"):
+                        self.assertIsNone(re.search(r"[\u0400-\u04ff]", description))
+                    if language in ("uk", "kk"):
+                        self.assertNotEqual(description, COMMAND_DESCRIPTIONS["ru"][command])
+                    if language == "de":
+                        self.assertNotEqual(description, COMMAND_DESCRIPTIONS["en"][command])
 
 
 if __name__ == "__main__":
