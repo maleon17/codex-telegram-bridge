@@ -55,7 +55,7 @@ TELEGRAM_CLOUD_FILE_MAX_BYTES = 20 * 1024 * 1024
 IDLE_TIMEOUT_S = 300
 COMPACT_TIMEOUT_S = 1800
 LOCAL_BOT_API_STATUS_EDIT_MIN_INTERVAL_S = 1.0
-COMMANDS = tuple(COMMAND_DESCRIPTIONS["ru"].items())
+COMMANDS = tuple(COMMAND_DESCRIPTIONS["en"].items())
 
 
 def log(message):
@@ -274,7 +274,7 @@ LANGUAGE_NAMES = {
 
 
 def _set_chat_language(chat_id):
-    current_language.set(chat_state(real_chat_id(chat_id)).get("language", "ru"))
+    current_language.set(get_language(chat_id))
 
 
 def _persona_template(language):
@@ -730,7 +730,7 @@ def _ensure_tenant_workspace_rules(chat_id, tenant_dir, agents_path):
         return
     if not any(rules.splitlines()[0] in content for rules in WORKSPACE_RULES.values()):
         language = next(
-            (lang for hint, lang in WORKSPACE_RULES_LANGUAGE_HINTS if hint in content), "ru",
+            (lang for hint, lang in WORKSPACE_RULES_LANGUAGE_HINTS if hint in content), current_language.get(),
         )
         was_default = _persona_is_default(chat_id)
         updated = content.rstrip() + "\n\n" + WORKSPACE_RULES[language] + "\n"
@@ -792,7 +792,10 @@ def tenant_codex_home(chat_id, state_key=None):
     if not agents_path.exists():
         persona_source = (
             default_codex_home() / "AGENTS.md"
-            if owner else Path(__file__).with_name("personality.example.md")
+            if owner else Path(__file__).with_name(
+                "personality.example.md" if get_language(chat_id) == "ru"
+                else f"personality.example.{get_language(chat_id)}.md"
+            )
         )
         if persona_source.exists():
             shutil.copyfile(persona_source, agents_path)
@@ -1297,11 +1300,21 @@ def load_state():
 state_db = load_state()
 
 
+def default_language(state):
+    owner_language = state.get("chats", {}).get(str(OWNER_ID), {}).get("language")
+    return owner_language if owner_language in LANGUAGE_NAMES else "en"
+
+
+def get_language(chat_id):
+    with state_lock:
+        language = state_db["chats"].get(str(real_chat_id(chat_id)), {}).get("language")
+        return language if language in LANGUAGE_NAMES else default_language(state_db)
+
+
 def chat_state(chat_id):
     with state_lock:
         entry = state_db["chats"].setdefault(str(chat_id), {})
         entry.setdefault("thread_id", None)
-        entry.setdefault("language", "ru")
         entry.setdefault("model", None)
         entry.setdefault("effort", None)
         entry.setdefault("sandbox", CODEX_SANDBOX)
@@ -1958,7 +1971,7 @@ def send_document(chat_id, path, caption=""):
 
 def _persona_path(chat_id):
     if tenant_isolated(chat_id):
-        return ensure_tenant_control(chat_id, _persona_template(chat_state(chat_id).get("language", "ru")),
+        return ensure_tenant_control(chat_id, _persona_template(get_language(chat_id)),
                                      _isolated_file_send_section(chat_id)) / "persona.md"
     path = ACCOUNTS_DIR / str(int(chat_id)) / "AGENTS.md"
     if not path.exists():
@@ -2143,7 +2156,7 @@ def process_file_send_queue():
     for request_path in sorted(FILE_SEND_QUEUE_DIR.glob("*.json")):
         if RENAME_JSON.fullmatch(request_path.name):
             continue
-        current_language.set("ru")
+        current_language.set(default_language(state_db))
         request_id = request_path.stem
         try:
             request = json.loads(request_path.read_text(encoding="utf-8"))
@@ -2166,7 +2179,7 @@ def process_file_send_queue():
                 if isinstance(chat_id, int) and not isinstance(chat_id, bool):
                     _set_chat_language(chat_id)
                 else:
-                    current_language.set("ru")
+                    current_language.set(default_language(state_db))
                 path = request.get("path")
                 caption = request.get("caption", "")
                 if not isinstance(chat_id, int) or isinstance(chat_id, bool):
@@ -2612,7 +2625,7 @@ def get_app_server(runtime):
                     try:
                         relative = workspace_for_state(chat_state(runtime.state_key).get("workspace"))
                         stage_tenant_control(
-                            runtime.state_key, _persona_template(chat_state(runtime.chat_id).get("language", "ru")),
+                            runtime.state_key, _persona_template(get_language(runtime.chat_id)),
                             _isolated_file_send_section(runtime.state_key),
                         )
                         assert_empty_mcp(runtime.state_key, kind, cwd=relative)
@@ -3690,7 +3703,7 @@ def cross_delegate_watcher():
     while True:
         time.sleep(0.5)
         for request_path in sorted(CROSS_DELEGATE_QUEUE_DIR.glob("*.json")):
-            current_language.set("ru")
+            current_language.set(default_language(state_db))
             request_id = request_path.stem
             try:
                 request = json.loads(request_path.read_text(encoding="utf-8"))
@@ -3713,7 +3726,7 @@ def cross_delegate_watcher():
                 if isinstance(chat_id, int) and not isinstance(chat_id, bool):
                     _set_chat_language(chat_id)
                 else:
-                    current_language.set("ru")
+                    current_language.set(default_language(state_db))
                 text = request.get("text")
                 if not isinstance(chat_id, int) or isinstance(chat_id, bool):
                     result_text = t("cross_delegate_bad_chat_id")
@@ -4497,6 +4510,8 @@ def handle_command(chat_id, command, runtime=None):
         update_state(chat_id, language=code)
         current_language.set(code)
         set_chat_commands(chat_id, code)
+        if chat_id == OWNER_ID:
+            register_commands()
         progress = send_plain(chat_id, t('language_progress'))
         threading.Thread(
             target=_finish_language_switch, args=(chat_id, code, progress), daemon=True,
@@ -4507,7 +4522,7 @@ def handle_command(chat_id, command, runtime=None):
             send_plain(chat_id, t('persona_owner_only'))
             return True
         if arg.lower() == "reset":
-            _seed_default_persona(chat_id, chat_state(chat_id).get("language", "ru"))
+            _seed_default_persona(chat_id, get_language(chat_id))
             send_plain(chat_id, t('persona_reset_done'))
         elif arg:
             send_plain(chat_id, t('persona_usage'))
@@ -5023,6 +5038,7 @@ def set_chat_commands(chat_id, language):
 
 
 def register_commands():
+    default = default_language(state_db)
     for language in COMMAND_DESCRIPTIONS:
         payload = _command_payload(language)
         for scope in (None, {"type": "all_private_chats"}):
@@ -5030,12 +5046,12 @@ def register_commands():
             if scope:
                 params["scope"] = scope
             tg_call("setMyCommands", params)
-            if language == "ru":
+            if language == default:
                 tg_call("setMyCommands", {**payload, **({"scope": scope} if scope else {})})
     with state_lock:
-        chats = [(int(chat_id), data.get("language", "ru"))
+        chats = [(int(chat_id), get_language(chat_id))
                  for chat_id, data in state_db["chats"].items()
-                 if chat_id.isdecimal() and data.get("language", "ru") in COMMAND_DESCRIPTIONS]
+                 if chat_id.isdecimal() and isinstance(data, dict)]
     for chat_id, language in chats:
         set_chat_commands(chat_id, language)
 

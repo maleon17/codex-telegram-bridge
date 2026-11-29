@@ -40,6 +40,7 @@ class TenantIsolationTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("isolation_test_bot", ROOT / "bot.py")
         self.bot = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.bot)
+        self.bot.state_db["chats"][str(self.bot.OWNER_ID)] = {"language": "ru"}
         self.old_isolation = isolation.BRIDGE_ISOLATION, isolation.ISOLATED_TENANTS
         isolation._cache.clear()
         self.addCleanup(self._restore_isolation)

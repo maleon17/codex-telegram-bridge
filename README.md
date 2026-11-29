@@ -77,6 +77,8 @@ The installer checks your bot token with Telegram, then asks for your Telegram I
 | `/account` · `/login` | Show · connect this chat's Codex account |
 | `/restart` · `/update` | Owner only: safe restart · update from Git and restart |
 
+New chats use the owner's current interface language, or English if the owner has not chosen one. A chat's own `/language` choice stays in effect.
+
 ## Letting other people in
 
 Put their numeric Telegram IDs into `whitelist.txt` (one per line or comma-separated) — no restart needed. When a shared people registry is present, its enabled entries are used instead of `whitelist.txt`; `BRIDGE_PEOPLE_FILE` overrides the registry path. On their first message the bot walks them through Codex's own device-code login; nobody ever pastes credentials into the chat.

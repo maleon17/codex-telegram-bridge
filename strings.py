@@ -4,7 +4,7 @@ import contextvars
 
 
 current_language: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "current_language", default="ru",
+    "current_language", default="en",
 )
 
 STRINGS: dict[str, dict[str, str]] = {
@@ -1344,6 +1344,8 @@ for _language, _values in _COMMAND_OUTPUT_OVERRIDES.items():
 def t(key, lang=None, **kwargs) -> str:
     lang = lang or current_language.get()
     template = STRINGS.get(lang, {}).get(key)
+    if template is None:
+        template = STRINGS["en"].get(key)
     if template is None:
         template = STRINGS["ru"][key]
     return template.format(**kwargs)

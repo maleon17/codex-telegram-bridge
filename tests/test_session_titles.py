@@ -35,6 +35,7 @@ class SessionTitleTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("session_title_bot", ROOT / "bot.py")
         self.bot = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.bot)
+        self.bot.state_db["chats"][str(self.bot.OWNER_ID)] = {"language": "ru"}
 
     def test_name_beats_preview_and_file_fallback_skips_greeting(self):
         self.assertEqual(self.bot.session_info({"id": "abcdef123", "name": "Useful name", "preview": "привет"}),

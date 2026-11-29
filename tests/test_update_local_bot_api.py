@@ -28,6 +28,8 @@ def load_bot(**environment):
         spec = importlib.util.spec_from_file_location(name, ROOT / "bot.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        module.state_db["chats"][str(module.OWNER_ID)] = {"language": "ru"}
+        module.current_language.set("ru")
     return module, directory
 
 

@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT))
 spec = importlib.util.spec_from_file_location("review_bot", ROOT / "bot.py")
 bot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bot)
+bot.state_db["chats"][str(bot.OWNER_ID)] = {"language": "ru"}
+bot.current_language.set("ru")
 
 
 class CommandCancellationTests(unittest.TestCase):

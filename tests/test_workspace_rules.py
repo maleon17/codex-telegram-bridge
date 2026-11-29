@@ -31,6 +31,7 @@ class WorkspaceRulesTests(unittest.TestCase):
             spec = importlib.util.spec_from_file_location("workspace_rules_test_bot", ROOT / "bot.py")
             self.bot = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(self.bot)
+        self.bot.current_language.set("en")
         self._mcp = patch.object(self.bot, "_ensure_tenant_mcp_config")
         self._mcp.start()
 
@@ -57,7 +58,7 @@ class WorkspaceRulesTests(unittest.TestCase):
     def test_new_tenant_gets_it_from_the_stock_persona(self):
         tenant = self.bot.tenant_codex_home(5151)
         persona = (tenant / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertEqual(persona.count("## Рабочая папка"), 1)
+        self.assertEqual(persona.count("## Working folder"), 1)
         self.assertTrue((tenant / ".workspace_rules_seeded").exists())
         self.assertTrue(self.bot._persona_is_default(5151))
 
@@ -79,11 +80,11 @@ class WorkspaceRulesTests(unittest.TestCase):
         self.bot.tenant_codex_home(7171)
         persona = (tenant / "AGENTS.md").read_text(encoding="utf-8")
         self.assertTrue(persona.startswith("My own rules.\n"))
-        self.assertIn(self.bot.WORKSPACE_RULES["ru"], persona)
+        self.assertIn(self.bot.WORKSPACE_RULES["en"], persona)
         self.assertFalse(self.bot._persona_is_default(7171))
         (tenant / "AGENTS.md").write_text("My own rules.\n", encoding="utf-8")
         self.bot.tenant_codex_home(7171)
-        self.assertNotIn("## Рабочая папка", (tenant / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertNotIn("## Working folder", (tenant / "AGENTS.md").read_text(encoding="utf-8"))
 
     def test_owner_persona_is_never_touched(self):
         owner_home = self.root / "owner-codex-home"

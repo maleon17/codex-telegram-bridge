@@ -34,11 +34,11 @@ ALLOWED_IDENTICAL = {
 class StringCatalogTests(unittest.TestCase):
     def test_templates_format_exactly(self):
         self.assertEqual(
-            t("attachment_processing_error", error="таймаут"),
+            t("attachment_processing_error", lang="ru", error="таймаут"),
             "Не смог обработать вложение: таймаут",
         )
         self.assertEqual(
-            t("model_unavailable", model="gpt-test", picker="Список"),
+            t("model_unavailable", lang="ru", model="gpt-test", picker="Список"),
             "Модель «gpt-test» недоступна.\n\nСписок",
         )
 
@@ -46,8 +46,8 @@ class StringCatalogTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             t("missing_catalog_key")
 
-    def test_unknown_language_falls_back_to_russian(self):
-        self.assertEqual(t("persona_updated", lang="xx"), STRINGS["ru"]["persona_updated"])
+    def test_unknown_language_falls_back_to_english(self):
+        self.assertEqual(t("persona_updated", lang="xx"), STRINGS["en"]["persona_updated"])
 
     def test_context_language_and_explicit_override(self):
         sentinel = "CONTEXT TRANSLATION"
@@ -85,10 +85,10 @@ class StringCatalogTests(unittest.TestCase):
                 with self.subTest(language=language, allowed_key=key):
                     self.assertEqual(STRINGS[language][key], reference[key])
 
-    def test_fresh_context_defaults_to_russian(self):
+    def test_fresh_context_defaults_to_english(self):
         self.assertEqual(
             contextvars.Context().run(t, "persona_updated"),
-            STRINGS["ru"]["persona_updated"],
+            STRINGS["en"]["persona_updated"],
         )
 
     def test_command_descriptions_cover_every_language(self):
