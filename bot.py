@@ -3673,9 +3673,11 @@ def external_request_watcher():
             log(f"external_request_watcher: start_delegate_turn failed for chat={chat_id}: {exc}")
 
 
-def _write_cross_delegate_result(request_id, ok, text, final=None):
-    result_dir = Path(BRIDGE_DELEGATE_DIR) / "result" if BRIDGE_DELEGATE_DIR else CROSS_DELEGATE_RESULT_DIR
-    if not BRIDGE_DELEGATE_DIR:
+def _write_cross_delegate_result(request_id, ok, text, final=None, shared=None):
+    if shared is None:
+        shared = bool(BRIDGE_DELEGATE_DIR)
+    result_dir = Path(BRIDGE_DELEGATE_DIR) / "result" if shared else CROSS_DELEGATE_RESULT_DIR
+    if not shared:
         result_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     result_path = result_dir / f"{request_id}.json"
     fd, temporary = tempfile.mkstemp(
@@ -3683,7 +3685,7 @@ def _write_cross_delegate_result(request_id, ok, text, final=None):
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            if BRIDGE_DELEGATE_DIR:
+            if shared:
                 os.fchmod(handle.fileno(), 0o660)
             result = {"done": True, "ok": bool(ok), "text": text}
             if final:
@@ -3776,37 +3778,40 @@ def _copy_shared_delegate_final(request_id, chat_id, accepted_at, delegate_dir):
 
 
 def cross_delegate_watcher():
-    """Accept per-user Claude-to-Codex requests from the dedicated queue."""
+    """Accept per-user Claude-to-Codex requests from the dedicated queue.
+
+    The bot's own queue always works (the peer bridge uses it); with
+    BRIDGE_DELEGATE_DIR set, the shared queue of the relay is served as well."""
+    CROSS_DELEGATE_QUEUE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    CROSS_DELEGATE_RESULT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     if BRIDGE_DELEGATE_DIR:
-        queue_dir = Path(BRIDGE_DELEGATE_DIR) / "queue"
-        shared_dirs = (queue_dir, Path(BRIDGE_DELEGATE_DIR) / "result",
+        shared_queue = Path(BRIDGE_DELEGATE_DIR) / "queue"
+        shared_dirs = (shared_queue, Path(BRIDGE_DELEGATE_DIR) / "result",
                        Path(BRIDGE_DELEGATE_DIR) / "final")
-    else:
-        queue_dir = CROSS_DELEGATE_QUEUE_DIR
-        CROSS_DELEGATE_QUEUE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-        CROSS_DELEGATE_RESULT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     next_missing_log = 0
     next_cleanup = 0
     while True:
         time.sleep(0.5)
+        pending = [(path, False) for path in sorted(CROSS_DELEGATE_QUEUE_DIR.glob("*.json"))]
         if BRIDGE_DELEGATE_DIR:
             now = time.time()
             if not all(path.is_dir() for path in shared_dirs):
                 if now >= next_missing_log:
                     log(f"Cross-delegate directory missing under {BRIDGE_DELEGATE_DIR}")
                     next_missing_log = now + 60
-                continue
-            if now >= next_cleanup:
-                try:
-                    _clean_shared_delegate_results(BRIDGE_DELEGATE_DIR, now)
-                except OSError as exc:
-                    log(f"Could not clean cross-delegate results: {exc}")
-                next_cleanup = now + 60
-        for request_path in sorted(queue_dir.glob("*.json")):
+            else:
+                if now >= next_cleanup:
+                    try:
+                        _clean_shared_delegate_results(BRIDGE_DELEGATE_DIR, now)
+                    except OSError as exc:
+                        log(f"Could not clean cross-delegate results: {exc}")
+                    next_cleanup = now + 60
+                pending += [(path, True) for path in sorted(shared_queue.glob("*.json"))]
+        for request_path, shared in pending:
             current_language.set(default_language(state_db))
             request_id = request_path.stem
             try:
-                request = (_read_shared_delegate_request(request_path) if BRIDGE_DELEGATE_DIR
+                request = (_read_shared_delegate_request(request_path) if shared
                            else json.loads(request_path.read_text(encoding="utf-8")))
             except FileNotFoundError:
                 continue
@@ -3860,13 +3865,13 @@ def cross_delegate_watcher():
             # turn" signal written after this moment is this request's answer.
             final = (
                 ({"path": str(Path(BRIDGE_DELEGATE_DIR) / "final" / f"{request_id}.json"),
-                  "after_ts": accepted_at, "consume": True} if BRIDGE_DELEGATE_DIR else
+                  "after_ts": accepted_at, "consume": True} if shared else
                  {"path": str(last_turn_path(chat_id, delegated=True)), "after_ts": accepted_at})
                 if ok else None
             )
             try:
-                _write_cross_delegate_result(request_id, ok, result_text, final)
-                if ok and BRIDGE_DELEGATE_DIR:
+                _write_cross_delegate_result(request_id, ok, result_text, final, shared=shared)
+                if ok and shared:
                     threading.Thread(target=_copy_shared_delegate_final,
                                      args=(request_id, chat_id, accepted_at, BRIDGE_DELEGATE_DIR),
                                      daemon=True).start()
