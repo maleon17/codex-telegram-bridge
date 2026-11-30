@@ -51,6 +51,18 @@ class OwnerMigrationTests(unittest.TestCase):
         migration.run(self.args)
         self.assertFalse((self.tenant / ".codex-bridge").exists())
 
+    def test_config_with_paths_mapped_onto_one_project_has_no_duplicate_tables(self):
+        other = self.root / "old" / "project-link"
+        (self.source / "config.toml").write_text(
+            f'[projects."{self.project}"]\ntrust_level = "trusted"\n'
+            f'[projects."{other}"]\ntrust_level = "trusted"\n', encoding="utf-8")
+        self.args.map_path = [f"{self.project}={self.new_project}", f"{other}={self.new_project}"]
+        self.args.execute = True
+        with patch.object(migration.os, "geteuid", return_value=0), patch.object(migration.os, "chown"):
+            migration.run(self.args)
+        text = (self.tenant / ".codex-bridge" / "config.toml").read_text()
+        self.assertEqual(text.count(f'[projects."{self.new_project}"]'), 1)
+
     def test_linked_auth_json_is_copied_as_a_regular_file(self):
         shared = self.root / "old" / "shared-auth.json"
         shared.write_text('{"fixture":"shared"}', encoding="utf-8")

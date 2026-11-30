@@ -38,15 +38,23 @@ def _rewrite(text, pairs):
 
 
 def _config_without_mcp(text):
-    """The isolated runtime gets MCPs only from bridge-owned grants."""
+    """The isolated runtime gets MCPs only from bridge-owned grants.
+
+    Rewriting several old project paths onto one new path can repeat a table header, which TOML
+    rejects: keep the first table of each name.
+    """
     kept = []
     in_mcp = False
+    seen = set()
+    skip = False
     for line in text.splitlines(keepends=True):
         section = re.match(r"^\s*\[([^]]+)\]", line)
         if section:
             name = section.group(1).strip()
             in_mcp = name == "mcp_servers" or name.startswith("mcp_servers.")
-        if not in_mcp:
+            skip = name in seen
+            seen.add(name)
+        if not in_mcp and not skip:
             kept.append(line)
     return "".join(kept)
 
