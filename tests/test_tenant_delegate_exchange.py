@@ -65,7 +65,7 @@ class TenantDelegateExchangeTests(unittest.TestCase):
     def test_mapping_and_mcp_allowlist(self):
         self.assertEqual(isolation.tenant_target("2"), ("main", "bridge"))
         self.assertEqual(isolation.tenant_target("delegate:2"), ("main", "delegate"))
-        self.assertEqual(isolation.tenant_target("delegate:1"), ("delegate", "bridge"))
+        self.assertEqual(isolation.tenant_target("delegate:1"), ("main", "delegate"))
         info = {"home": str(self.root), "exchange": str(self.exchange)}
         (self.mcp_dir / "codex_send_telegram_file_mcp.py").write_text("# fixture")
         (self.mcp_dir / "delegate_to_claude_exchange_mcp.py").write_text("# fixture")
@@ -75,8 +75,9 @@ class TenantDelegateExchangeTests(unittest.TestCase):
             self.assertEqual(set(servers), {"send-telegram-file", "delegate-to-claude"})
             argv = isolation.tenant_run_argv("delegate:2", "main")
             self.assertEqual(argv[4:8], ["--kind", "main", "--product", "delegate"])
-            owner_argv = isolation.tenant_run_argv("delegate:1", "delegate")
-            self.assertEqual(owner_argv[4:8], ["--kind", "delegate", "--product", "bridge"])
+            with patch.object(isolation, "BRIDGE_ISOLATE_OWNER", "on"):
+                owner_argv = isolation.tenant_run_argv("delegate:1", "main")
+            self.assertEqual(owner_argv[4:8], ["--kind", "main", "--product", "delegate"])
             self.assertIn("mcp_servers.delegate-to-claude.tool_timeout_sec=1900",
                           isolation.isolated_mcp_overrides("delegate:2"))
             # codex_apps (built-in ChatGPT connectors server) loads with any ChatGPT login and is not allowlisted

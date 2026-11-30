@@ -36,11 +36,9 @@ def tenant_identity(chat_id):
 
 def tenant_target(chat_id):
     """Map a chat slot to the provision kind and runner product."""
-    tenant_id, slot = tenant_identity(chat_id)
+    _, slot = tenant_identity(chat_id)
     if slot == "main":
         return "main", "bridge"
-    if tenant_id == os.environ.get("OWNER_ID"):
-        return "delegate", "bridge"
     return "main", "delegate"
 
 

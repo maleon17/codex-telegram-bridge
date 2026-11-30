@@ -75,7 +75,7 @@ class TenantIsolationTests(unittest.TestCase):
         self.assertTrue(isolation.tenant_isolated(1))
         self.bot.state_db["chats"]["1"]["workspace"] = "/old/service/project"
         self.assertEqual(self.bot.chat_state(1)["workspace"], "workspace")
-        self.assertEqual(isolation.tenant_target("delegate:1"), ("delegate", "bridge"))
+        self.assertEqual(isolation.tenant_target("delegate:1"), ("main", "delegate"))
         isolation.BRIDGE_ISOLATION_EXEMPT = frozenset({"1"})
         self.assertFalse(isolation.tenant_isolated(1))
 
