@@ -5060,7 +5060,10 @@ def main():
     offset = None
     register_commands()
     try:
-        _ensure_tenant_mcp_config(tenant_codex_home(OWNER_ID), OWNER_ID)
+        # An isolated owner gets MCP servers through per-run overrides, and the
+        # tenant's own config file is not writable by the bridge user.
+        if not tenant_isolated(OWNER_ID):
+            _ensure_tenant_mcp_config(tenant_codex_home(OWNER_ID), OWNER_ID)
     except Exception as exc:
         log(f"owner could not seed tenant MCP servers: {exc}")
     with state_lock:
