@@ -88,7 +88,7 @@ class DirectMCPTests(unittest.TestCase):
             connect.return_value.__enter__.return_value = None
             overrides = isolation.isolated_mcp_overrides("2")
             self.assertIn('mcp_servers.remote.url="https://example.invalid/mcp"', overrides)
-            self.assertIn('mcp_servers.remote.http_headers."Authorization"="fixture"', overrides)
+            self.assertIn('mcp_servers.remote.http_headers={"Authorization" = "fixture"}', overrides)
             isolation.assert_empty_mcp("2", "main")
 
     def test_non_admin_extra_mcp_preflight_fails(self):

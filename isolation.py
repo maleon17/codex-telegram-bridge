@@ -210,6 +210,12 @@ def isolated_mcp_servers(chat_id):
     return servers
 
 
+def _toml_inline_table(mapping):
+    # The CLI splits a -c key on dots without honouring quotes, so keys of a nested
+    # table must travel inside one inline-table value instead of in the key path.
+    return "{" + ", ".join(f"{json.dumps(k)} = {json.dumps(v)}" for k, v in mapping.items()) + "}"
+
+
 def isolated_mcp_overrides(chat_id):
     # "apps" is the built-in ChatGPT connectors MCP server (codex_apps): it appears
     # with any ChatGPT login and is not part of the bridge allowlist, so turn it off.
@@ -218,13 +224,13 @@ def isolated_mcp_overrides(chat_id):
         prefix = f"mcp_servers.{name}" if "." not in name else f"mcp_servers.{json.dumps(name)}"
         if "url" in server:
             overrides.append(f"{prefix}.url={json.dumps(server['url'])}")
-            for key, value in server.get("headers", {}).items():
-                overrides.append(f"{prefix}.http_headers.{json.dumps(key)}={json.dumps(value)}")
+            if server.get("headers"):
+                overrides.append(f"{prefix}.http_headers={_toml_inline_table(server['headers'])}")
         else:
             for key in ("command", "args"):
                 overrides.append(f"{prefix}.{key}={json.dumps(server[key])}")
-            for key, value in server["env"].items():
-                overrides.append(f"{prefix}.env.{json.dumps(key)}={json.dumps(value)}")
+            if server["env"]:
+                overrides.append(f"{prefix}.env={_toml_inline_table(server['env'])}")
         if "tool_timeout_sec" in server:
             overrides.append(f"{prefix}.tool_timeout_sec={server['tool_timeout_sec']}")
     return tuple(overrides)
