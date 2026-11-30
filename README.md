@@ -31,13 +31,13 @@ Unlike wrappers that start a fresh `codex exec` for every message, each user get
 - **Control from the phone** — model, reasoning effort, sandbox and working folder per user.
 - **Files both ways** — send photos and documents in; Codex sends results back as attachments.
 - **Your subscription, your limits** — `/usage` shows tokens, context and plan limits with reset times.
-- **Several users, fully isolated** — each with their own Codex account, threads and limits.
+- **Several users, separate Codex data** — each with their own Codex account, threads and limits. Unix account isolation requires the tenant mode below.
 - **Safe operations** — restarts wait for running answers; `/update` updates from Git.
 - **No extra dependencies** — the bot itself uses only Python's standard library.
 
 ## Install in three steps
 
-**You need:** a Linux server with `systemd` and Python 3.10+, the [Codex CLI](https://developers.openai.com/codex/cli/), and a bot token from [@BotFather](https://t.me/BotFather). Your numeric Telegram ID comes from [@userinfobot](https://t.me/userinfobot).
+**You need:** a Linux server with `systemd` and Python 3.10+, the [Codex CLI](https://developers.openai.com/codex/cli/), and a bot token from BotFather. Use a Telegram ID lookup bot to find your numeric ID.
 
 **1. Log in to Codex** as the Linux user that will run the bot:
 
@@ -81,7 +81,7 @@ New chats use the owner's current interface language, or English if the owner ha
 
 ## Letting other people in
 
-Put their numeric Telegram IDs into `whitelist.txt` (one per line or comma-separated) — no restart needed. When a shared people registry is present, its enabled entries are used instead of `whitelist.txt`; `BRIDGE_PEOPLE_FILE` overrides the registry path. On their first message the bot walks them through Codex's own device-code login; nobody ever pastes credentials into the chat.
+The bot reads enabled people from the shared `people.json` registry when it exists (`BRIDGE_PEOPLE_FILE` overrides its path). It reads `whitelist.txt` (one ID per line or comma-separated) only when that registry is absent; the owner remains allowed. Access changes do not require a restart. This bot has no `/whitelist` command: manage the shared registry through the Claude bridge or an administrator. On their first message the bot walks people through Codex's own device-code login; nobody ever pastes credentials into the chat.
 
 Every additional user gets a separate Codex account, App Server, threads, limits and settings under `accounts/<telegram_id>/`. Removing an ID blocks new messages; their data stays on disk until you delete it.
 
@@ -89,7 +89,7 @@ Every additional user gets a separate Codex account, App Server, threads, limits
 
 ### Optional Unix tenant mode
 
-The mode is off by default. With the root-owned `tenant-provision` and `tenant-run` helpers (installed by the opt-in installer in the [core repository](https://github.com/maleon17/telegram-ai-core/tree/main/isolation), see its README), set `BRIDGE_ISOLATION=on` in the service environment. Enabled people in the shared registry are isolated by default, except the owner. `ISOLATED_TENANTS` adds IDs to the isolation list and remains the only source when the registry is absent; `BRIDGE_ISOLATION_EXEMPT` is a comma-separated emergency exemption list. The bridge provisions selected tenants and launches their Codex App Servers through `sudo -n tenant-run` as the tenant's Unix user. If a helper refuses, the request stops and the user receives an error; the bridge does not start Codex under its own account. `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` override helper paths for testing.
+The code defaults to `BRIDGE_ISOLATION=off`. With the root-owned `tenant-provision` and `tenant-run` helpers (installed by the opt-in installer in the [core repository](https://github.com/maleon17/telegram-ai-core/tree/main/isolation), see its README), set `BRIDGE_ISOLATION=on` in the service environment. Then enabled people in the shared registry are isolated by default, except the owner, whose Codex runtime remains under the service account. `ISOLATED_TENANTS` adds IDs to the isolation list and remains the only source when the registry is absent; `BRIDGE_ISOLATION_EXEMPT` is a comma-separated emergency exemption list. The bridge provisions selected tenants and launches their Codex App Servers through `sudo -n tenant-run` as the tenant's Unix user. If a helper refuses, the request stops and the user receives an error; the bridge does not start Codex under its own account. `BRIDGE_TENANT_PROVISION` and `BRIDGE_TENANT_RUN` override helper paths for testing.
 
 An isolated tenant's working directory is under its `workspace/`; `/workspace` stores a relative path there. The bridge does not open the tenant's Codex home for account status or sessions: account and limit requests, and `thread/list` for `/sessions` and `/resume`, go through that tenant's App Server. For an ordinary tenant, the delegate runs under the same Unix user with `--kind main --product delegate` and a separate `.codex-delegate` home. The owner's delegate retains the helper's separate `delegate` kind.
 
@@ -164,12 +164,14 @@ Run `codex login` as the Linux user that will run the service, then create `.env
 ```dotenv
 TELEGRAM_BOT_TOKEN=123456:replace_me
 OWNER_ID=123456789
-CODEX_CWD=/home/your-user
+CODEX_CWD=/path/to/workspace
 CODEX_SANDBOX=workspace-write
 CODEX_BOT_STATE_FILE=/absolute/path/state.json
 CODEX_BOT_WHITELIST_FILE=/absolute/path/whitelist.txt
 BRIDGE_PEOPLE_FILE=/absolute/path/people.json
+BRIDGE_ISOLATION=off
 BRIDGE_ISOLATION_EXEMPT=
+ISOLATED_TENANTS=
 CODEX_BOT_ACCOUNTS_DIR=/absolute/path/accounts
 CODEX_BOT_RESTART_FILE=/absolute/path/restart.request
 ```
