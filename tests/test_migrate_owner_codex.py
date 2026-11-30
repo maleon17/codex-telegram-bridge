@@ -51,6 +51,18 @@ class OwnerMigrationTests(unittest.TestCase):
         migration.run(self.args)
         self.assertFalse((self.tenant / ".codex-bridge").exists())
 
+    def test_linked_auth_json_is_copied_as_a_regular_file(self):
+        shared = self.root / "old" / "shared-auth.json"
+        shared.write_text('{"fixture":"shared"}', encoding="utf-8")
+        (self.source / "auth.json").unlink()
+        (self.source / "auth.json").symlink_to(shared)
+        self.args.execute = True
+        with patch.object(migration.os, "geteuid", return_value=0), patch.object(migration.os, "chown"):
+            migration.run(self.args)
+        copied = self.tenant / ".codex-bridge" / "auth.json"
+        self.assertFalse(copied.is_symlink())
+        self.assertEqual(copied.read_bytes(), shared.read_bytes())
+
     def test_execute_rewrites_verifies_and_refuses_overwrite(self):
         self.args.execute = True
         with patch.object(migration.os, "geteuid", return_value=0), \

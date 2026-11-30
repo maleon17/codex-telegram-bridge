@@ -13,3 +13,4 @@ accounts/
 tenant_control/
 whitelist.txt
 .env
+mcp_servers.json

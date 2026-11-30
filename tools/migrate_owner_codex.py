@@ -69,7 +69,12 @@ def _files(source, target):
                 pairs.append((path, target / "sessions" / path.relative_to(sessions)))
     for name in ("auth.json", "config.toml"):
         path = source / name
-        if path.exists() or path.is_symlink():
+        if name == "auth.json" and path.is_symlink():
+            # an account's login is usually a link to the shared login: copy the file it points to
+            resolved = Path(os.path.realpath(path))
+            _regular(resolved)
+            pairs.append((resolved, target / name))
+        elif path.exists() or path.is_symlink():
             _regular(path)
             pairs.append((path, target / name))
     databases = []
