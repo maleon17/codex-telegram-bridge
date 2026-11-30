@@ -11,9 +11,11 @@ import sys
 from pathlib import Path
 from tenant_exchange import open_absolute_dir
 import people
+from tenant_direct_mcp import direct_servers
 
 
 BRIDGE_ISOLATION = os.environ.get("BRIDGE_ISOLATION", "off")
+BRIDGE_ISOLATE_OWNER = os.environ.get("BRIDGE_ISOLATE_OWNER", "off")
 ISOLATED_TENANTS = frozenset(x.strip() for x in os.environ.get("ISOLATED_TENANTS", "").split(",") if x.strip())
 BRIDGE_ISOLATION_EXEMPT = frozenset(x.strip() for x in os.environ.get("BRIDGE_ISOLATION_EXEMPT", "").split(",") if x.strip())
 BRIDGE_TENANT_PROVISION = os.environ.get("BRIDGE_TENANT_PROVISION", "/usr/local/sbin/tenant-provision")
@@ -44,8 +46,8 @@ def tenant_target(chat_id):
 
 def tenant_isolated(chat_id):
     tenant_id, _ = tenant_identity(chat_id)
-    # Owner isolation needs direct admin MCP support and is handled separately.
-    return (BRIDGE_ISOLATION == "on" and tenant_id != os.environ.get("OWNER_ID")
+    return (BRIDGE_ISOLATION == "on"
+            and (tenant_id != os.environ.get("OWNER_ID") or BRIDGE_ISOLATE_OWNER == "on")
             and tenant_id not in BRIDGE_ISOLATION_EXEMPT
             and (tenant_id in ISOLATED_TENANTS or people.is_allowed(tenant_id)))
 
@@ -203,6 +205,8 @@ def isolated_mcp_servers(chat_id):
         servers["delegate-to-claude"] = {"command": "/usr/bin/python3", "args": [str(delegate_script)],
                                           "env": {"CHAT_ID": tenant_id, "TENANT_EXCHANGE_DIR": exchange},
                                           "tool_timeout_sec": 1900}
+    if ensure_tenant(chat_id).get("role") == "admin":
+        servers.update(direct_servers(tenant_id, set(servers)))
     return servers
 
 
@@ -211,12 +215,18 @@ def isolated_mcp_overrides(chat_id):
     # with any ChatGPT login and is not part of the bridge allowlist, so turn it off.
     overrides = ["mcp_servers={}", "features.apps=false"]
     for name, server in isolated_mcp_servers(chat_id).items():
-        for key in ("command", "args"):
-            overrides.append(f"mcp_servers.{name}.{key}={json.dumps(server[key])}")
-        for key, value in server["env"].items():
-            overrides.append(f"mcp_servers.{name}.env.{key}={json.dumps(value)}")
+        prefix = f"mcp_servers.{name}" if "." not in name else f"mcp_servers.{json.dumps(name)}"
+        if "url" in server:
+            overrides.append(f"{prefix}.url={json.dumps(server['url'])}")
+            for key, value in server.get("headers", {}).items():
+                overrides.append(f"{prefix}.http_headers.{json.dumps(key)}={json.dumps(value)}")
+        else:
+            for key in ("command", "args"):
+                overrides.append(f"{prefix}.{key}={json.dumps(server[key])}")
+            for key, value in server["env"].items():
+                overrides.append(f"{prefix}.env.{json.dumps(key)}={json.dumps(value)}")
         if "tool_timeout_sec" in server:
-            overrides.append(f"mcp_servers.{name}.tool_timeout_sec={server['tool_timeout_sec']}")
+            overrides.append(f"{prefix}.tool_timeout_sec={server['tool_timeout_sec']}")
     return tuple(overrides)
 
 
@@ -337,12 +347,22 @@ def assert_empty_mcp(chat_id, kind, cwd="workspace"):
             seen.add(name)
             transport = entry.get("transport")
             server = expected[name]
-            if (not isinstance(transport, dict) or transport.get("type") != "stdio"
-                    or transport.get("command") != server["command"]
-                    or transport.get("args") != server["args"]
-                    or transport.get("env") != server["env"]
-                    or transport.get("env_vars") != [] or transport.get("cwd") is not None
-                    or entry.get("tool_timeout_sec") != server.get("tool_timeout_sec")):
+            if not isinstance(transport, dict):
+                raise ValueError("invalid tenant MCP transport")
+            if "url" in server:
+                valid = (transport.get("type") in ("streamable_http", "http")
+                         and transport.get("url") == server["url"]
+                         and (transport.get("http_headers") or {}) == server.get("headers", {})
+                         and not transport.get("env_http_headers")
+                         and not transport.get("bearer_token_env_var")
+                         and not transport.get("http_headers_helper"))
+            else:
+                valid = (transport.get("type") == "stdio"
+                         and transport.get("command") == server["command"]
+                         and transport.get("args") == server["args"]
+                         and (transport.get("env") or {}) == server["env"]
+                         and transport.get("env_vars") == [] and transport.get("cwd") is None)
+            if not valid or entry.get("tool_timeout_sec") != server.get("tool_timeout_sec"):
                 raise ValueError("tenant MCP command differs from bridge allowlist")
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
         raise TenantUnavailable(f"tenant MCP preflight: {exc}") from exc

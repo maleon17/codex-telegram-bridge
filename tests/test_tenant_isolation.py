@@ -41,7 +41,8 @@ class TenantIsolationTests(unittest.TestCase):
         self.bot = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.bot)
         self.bot.state_db["chats"][str(self.bot.OWNER_ID)] = {"language": "ru"}
-        self.old_isolation = isolation.BRIDGE_ISOLATION, isolation.ISOLATED_TENANTS
+        self.old_isolation = (isolation.BRIDGE_ISOLATION, isolation.ISOLATED_TENANTS,
+                              isolation.BRIDGE_ISOLATE_OWNER, isolation.BRIDGE_ISOLATION_EXEMPT)
         isolation._cache.clear()
         self.addCleanup(self._restore_isolation)
         self.calls = []
@@ -59,12 +60,24 @@ class TenantIsolationTests(unittest.TestCase):
         self.addCleanup(self.run_patch.stop)
 
     def _restore_isolation(self):
-        isolation.BRIDGE_ISOLATION, isolation.ISOLATED_TENANTS = self.old_isolation
+        (isolation.BRIDGE_ISOLATION, isolation.ISOLATED_TENANTS,
+         isolation.BRIDGE_ISOLATE_OWNER, isolation.BRIDGE_ISOLATION_EXEMPT) = self.old_isolation
         isolation._cache.clear()
 
     def _on(self):
         isolation.BRIDGE_ISOLATION = "on"
         isolation.ISOLATED_TENANTS = frozenset({"2"})
+
+    def test_owner_flag_exemption_and_legacy_workspace(self):
+        self._on()
+        self.assertFalse(isolation.tenant_isolated(1))
+        isolation.BRIDGE_ISOLATE_OWNER = "on"
+        self.assertTrue(isolation.tenant_isolated(1))
+        self.bot.state_db["chats"]["1"]["workspace"] = "/old/service/project"
+        self.assertEqual(self.bot.chat_state(1)["workspace"], "workspace")
+        self.assertEqual(isolation.tenant_target("delegate:1"), ("delegate", "bridge"))
+        isolation.BRIDGE_ISOLATION_EXEMPT = frozenset({"1"})
+        self.assertFalse(isolation.tenant_isolated(1))
 
     def test_off_uses_legacy_argv(self):
         isolation.BRIDGE_ISOLATION = "off"
