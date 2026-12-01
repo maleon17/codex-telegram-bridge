@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Unattended setup inputs: BOT_TOKEN, OWNER_ID, CODEX_CWD, CODEX_SANDBOX,
+# SERVICE_NAME, LOCAL_BOT_API_SETUP=y|n, ENABLE_ISOLATION=y|n,
+# TENANT_HELPER_DIR, RELAY_BRIDGE_DIR.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +23,28 @@ ask_default() {
     local variable="$1" prompt="$2" fallback="$3" value="${!1:-}"
     if [[ -z "$value" && -t 0 ]]; then read -r -p "$prompt" value; fi
     printf -v "$variable" '%s' "${value:-$fallback}"
+}
+env_file_set() {
+    local key="$1" value="$2" line found=false tmp
+    tmp="$(mktemp .env.XXXXXX)"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "$key="* ]]; then
+            if ! "$found"; then printf '%s=%s\n' "$key" "$value"; found=true; fi
+        else
+            printf '%s\n' "$line"
+        fi
+    done < .env > "$tmp"
+    if ! "$found"; then printf '%s=%s\n' "$key" "$value" >> "$tmp"; fi
+    chmod 600 "$tmp"
+    mv "$tmp" .env
+}
+env_file_get() {
+    local file="$1" key="$2" line value=""
+    [[ -f "$file" ]] || { printf '%s' "$value"; return; }
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "$key="* ]]; then value="${line#*=}"; fi
+    done < "$file"
+    printf '%s' "$value"
 }
 normalise_api_url() {
     local value="$1"
@@ -61,9 +86,9 @@ done
 
 if [[ -e .env ]]; then
     if ! "$REINSTALL"; then
-        die "installation already exists (.env). Rerun with --reinstall; it will overwrite .env, whitelist permissions and account-directory permissions."
+        die "installation already exists (.env). Rerun with --reinstall; it will update managed .env keys, whitelist permissions and account-directory permissions."
     fi
-    echo "Reinstall requested: .env will be overwritten; whitelist.txt and accounts/ permissions will be reset."
+    echo "Reinstall requested: managed .env keys will be updated; whitelist.txt and accounts/ permissions will be reset."
 fi
 
 echo "== Codex Telegram Bot setup =="
@@ -172,19 +197,75 @@ if "$LOCAL_SWITCH_REQUIRED"; then
     BOT_TOKEN="$BOT_TOKEN" "$SWITCHER" "$TELEGRAM_API_URL"
 fi
 
+# --- optional tenant isolation and shared relay delegation ------------------
+TENANT_HELPER_DIR="${TENANT_HELPER_DIR:-/usr/local/sbin}"
+RELAY_BRIDGE_DIR="${RELAY_BRIDGE_DIR:-/var/lib/telegram-ai/relay/_bridge/codex}"
+ISOLATION_SELECTED=false
+if [[ -x "$TENANT_HELPER_DIR/tenant-provision" && -x "$TENANT_HELPER_DIR/tenant-run" && -x "$TENANT_HELPER_DIR/tenant-role" ]]; then
+    ask_default ENABLE_ISOLATION "Enable tenant isolation (BRIDGE_ISOLATION=on)? [y/N] " n
+    if [[ "$ENABLE_ISOLATION" =~ ^[Yy]$ ]]; then
+        ISOLATION_SELECTED=true
+        echo "Warning: isolation runs every allowed person, including the owner, under their own Unix user."
+        echo "The owner must have an administrator tenant role."
+        if [[ $EUID -eq 0 ]]; then
+            ROLE_LIST="$("$TENANT_HELPER_DIR/tenant-role" list 2>/dev/null || true)"
+        else
+            ROLE_LIST="$(sudo -n "$TENANT_HELPER_DIR/tenant-role" list 2>/dev/null || true)"
+        fi
+        if ! ROLE_LIST="$ROLE_LIST" python3 - "$OWNER_ID" <<'PY'
+import json, os, sys
+try:
+    roles = json.loads(os.environ["ROLE_LIST"])
+    admins = roles["static"] + roles["dynamic"]
+    raise SystemExit(0 if sys.argv[1] in map(str, admins) else 1)
+except (ValueError, KeyError, TypeError):
+    raise SystemExit(1)
+PY
+        then
+            echo "Warning: owner ID $OWNER_ID was not found in tenant-role list (or the list could not be read)."
+            echo "Grant the administrator role before using isolation: sudo $TENANT_HELPER_DIR/tenant-role grant $OWNER_ID"
+        fi
+        if [[ -d /var/lib/telegram-ai && "$(stat -c %a /var/lib/telegram-ai)" != 711 ]]; then
+            echo "Warning: relay parent needs mode 0711: chmod 0711 /var/lib/telegram-ai"
+        fi
+    fi
+fi
+
+DELEGATE_SELECTED=false
+if [[ -d "$RELAY_BRIDGE_DIR" ]]; then
+    BRIDGE_GROUPS="$(id -nG "$INSTALL_USER" 2>/dev/null || true)"
+    if [[ " $BRIDGE_GROUPS " == *" telegram-relay "* ]]; then
+        DELEGATE_SELECTED=true
+    else
+        echo "Warning: bridge service user '$INSTALL_USER' cannot use $RELAY_BRIDGE_DIR without the telegram-relay group."
+        echo "Add it with: usermod -aG telegram-relay $INSTALL_USER"
+    fi
+fi
+
+PEOPLE_FILE="${BRIDGE_PEOPLE_FILE:-$(env_file_get .env BRIDGE_PEOPLE_FILE)}"
+PEOPLE_FILE="${PEOPLE_FILE:-/var/lib/telegram-people/people.json}"
+PEOPLE_DIR="$(dirname "$PEOPLE_FILE")"
+if [[ -d "$PEOPLE_DIR" && ! -w "$PEOPLE_DIR" ]]; then
+    echo "Warning: bridge service user '$INSTALL_USER' cannot write the people registry directory $PEOPLE_DIR (BRIDGE_PEOPLE_FILE)."
+fi
+
 umask 077
-{
-    printf 'TELEGRAM_BOT_TOKEN=%s\n' "$BOT_TOKEN"
-    printf 'OWNER_ID=%s\n' "$OWNER_ID"
-    printf 'CODEX_CWD=%s\n' "$CODEX_CWD"
-    printf 'CODEX_SANDBOX=%s\n' "$CODEX_SANDBOX"
-    printf 'CODEX_BOT_STATE_FILE=%s/state.json\n' "$INSTALL_DIR"
-    printf 'CODEX_BOT_WHITELIST_FILE=%s/whitelist.txt\n' "$INSTALL_DIR"
-    printf 'CODEX_BOT_ACCOUNTS_DIR=%s/accounts\n' "$INSTALL_DIR"
-    printf 'CODEX_BOT_RESTART_FILE=%s/restart.request\n' "$INSTALL_DIR"
-    printf 'CODEX_BOT_SERVICE_NAME=%s\n' "$SERVICE_NAME"
-    [[ -n "$TELEGRAM_API_URL" ]] && printf 'TELEGRAM_API_URL=%s\n' "$TELEGRAM_API_URL"
-} > .env
+touch .env
+env_file_set TELEGRAM_BOT_TOKEN "$BOT_TOKEN"
+env_file_set OWNER_ID "$OWNER_ID"
+env_file_set CODEX_CWD "$CODEX_CWD"
+env_file_set CODEX_SANDBOX "$CODEX_SANDBOX"
+env_file_set CODEX_BOT_STATE_FILE "$INSTALL_DIR/state.json"
+env_file_set CODEX_BOT_WHITELIST_FILE "$INSTALL_DIR/whitelist.txt"
+env_file_set CODEX_BOT_ACCOUNTS_DIR "$INSTALL_DIR/accounts"
+env_file_set CODEX_BOT_RESTART_FILE "$INSTALL_DIR/restart.request"
+env_file_set CODEX_BOT_SERVICE_NAME "$SERVICE_NAME"
+if [[ -n "$TELEGRAM_API_URL" ]]; then env_file_set TELEGRAM_API_URL "$TELEGRAM_API_URL"; fi
+if "$ISOLATION_SELECTED"; then
+    env_file_set BRIDGE_ISOLATION on
+    env_file_set BRIDGE_ISOLATE_OWNER on
+fi
+if "$DELEGATE_SELECTED"; then env_file_set BRIDGE_DELEGATE_DIR "$RELAY_BRIDGE_DIR"; fi
 chmod 600 .env
 touch whitelist.txt
 chmod 600 whitelist.txt
