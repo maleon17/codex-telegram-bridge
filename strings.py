@@ -1341,6 +1341,77 @@ for _language, _values in _COMMAND_OUTPUT_OVERRIDES.items():
     STRINGS[_language].update(_values)
 
 
+_SPEECH_STRINGS = {
+    "ru": {
+        "video_attached": "Прикреплено видео: {path}",
+        "video_audio_transcript": "Расшифровка звука видео: {text}",
+        "video_frames_hint": "Кадры можно снять командой ffmpeg -i {path} -vf fps=1/5 ... и прочитать как картинки.",
+        "video_transcription_unavailable": "Распознавание речи недоступно.",
+        "video_no_audio": "В видео нет звуковой дорожки.",
+        "video_extract_failed": "Не удалось извлечь звук видео.",
+        "video_no_ffmpeg": "ffmpeg недоступен.",
+        "video_chunk_failed": "Не удалось расшифровать фрагмент {number}.",
+        "video_whisper_limit": "Локальное распознавание ограничено первыми 20 минутами.",
+        "video_duration_limit": "Расшифрованы только первые 2 часа.",
+        "video_text_truncated": "… [расшифровка обрезана]",
+    },
+    "en": {
+        "video_attached": "Attached video: {path}",
+        "video_audio_transcript": "Video audio transcript: {text}",
+        "video_frames_hint": "Extract frames with ffmpeg -i {path} -vf fps=1/5 ... and read them as images.",
+        "video_transcription_unavailable": "Speech transcription is unavailable.",
+        "video_no_audio": "The video has no audio track.",
+        "video_extract_failed": "Could not extract video audio.",
+        "video_no_ffmpeg": "ffmpeg is unavailable.",
+        "video_chunk_failed": "Could not transcribe segment {number}.",
+        "video_whisper_limit": "Local transcription is limited to the first 20 minutes.",
+        "video_duration_limit": "Only the first 2 hours were transcribed.",
+        "video_text_truncated": "… [transcript truncated]",
+    },
+    "uk": {
+        "video_attached": "Прикріплено відео: {path}",
+        "video_audio_transcript": "Розшифрування звуку відео: {text}",
+        "video_frames_hint": "Кадри можна витягти командою ffmpeg -i {path} -vf fps=1/5 ... і прочитати як зображення.",
+        "video_transcription_unavailable": "Розпізнавання мовлення недоступне.",
+        "video_no_audio": "У відео немає звукової доріжки.",
+        "video_extract_failed": "Не вдалося витягти звук відео.",
+        "video_no_ffmpeg": "ffmpeg недоступний.",
+        "video_chunk_failed": "Не вдалося розшифрувати фрагмент {number}.",
+        "video_whisper_limit": "Локальне розпізнавання обмежено першими 20 хвилинами.",
+        "video_duration_limit": "Розшифровано лише перші 2 години.",
+        "video_text_truncated": "… [розшифрування обрізано]",
+    },
+    "kk": {
+        "video_attached": "Тіркелген видео: {path}",
+        "video_audio_transcript": "Видео дыбысының мәтіні: {text}",
+        "video_frames_hint": "Кадрларды ffmpeg -i {path} -vf fps=1/5 ... пәрменімен шығарып, сурет ретінде оқуға болады.",
+        "video_transcription_unavailable": "Сөйлеуді тану қолжетімсіз.",
+        "video_no_audio": "Видеода дыбыс жолы жоқ.",
+        "video_extract_failed": "Видео дыбысын шығару мүмкін болмады.",
+        "video_no_ffmpeg": "ffmpeg қолжетімсіз.",
+        "video_chunk_failed": "{number}-бөлікті мәтінге айналдыру мүмкін болмады.",
+        "video_whisper_limit": "Жергілікті тану алғашқы 20 минутпен шектеледі.",
+        "video_duration_limit": "Тек алғашқы 2 сағат өңделді.",
+        "video_text_truncated": "… [мәтін қысқартылды]",
+    },
+    "de": {
+        "video_attached": "Video angehängt: {path}",
+        "video_audio_transcript": "Transkript des Videotons: {text}",
+        "video_frames_hint": "Bilder mit ffmpeg -i {path} -vf fps=1/5 ... extrahieren und als Bilder lesen.",
+        "video_transcription_unavailable": "Spracherkennung ist nicht verfügbar.",
+        "video_no_audio": "Das Video enthält keine Tonspur.",
+        "video_extract_failed": "Der Videoton konnte nicht extrahiert werden.",
+        "video_no_ffmpeg": "ffmpeg ist nicht verfügbar.",
+        "video_chunk_failed": "Segment {number} konnte nicht transkribiert werden.",
+        "video_whisper_limit": "Die lokale Transkription ist auf die ersten 20 Minuten begrenzt.",
+        "video_duration_limit": "Nur die ersten 2 Stunden wurden transkribiert.",
+        "video_text_truncated": "… [Transkript gekürzt]",
+    },
+}
+for _language, _texts in _SPEECH_STRINGS.items():
+    STRINGS[_language].update(_texts)
+
+
 def t(key, lang=None, **kwargs) -> str:
     lang = lang or current_language.get()
     template = STRINGS.get(lang, {}).get(key)

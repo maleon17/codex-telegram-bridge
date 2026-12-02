@@ -42,6 +42,7 @@ from tenant_exchange import (ExchangeRefusal, open_absolute_file, process_tenant
 from codex_rename_session_mcp import validate_title
 from tenant_delegate_exchange import process_tenant_delegate_queue
 import people
+import speech
 
 
 EDIT_THROTTLE_S = 1.3
@@ -1166,7 +1167,8 @@ def message_inputs(message):
     has_image = bool(photo) or str(document.get("mime_type", "")).startswith("image/")
 
     text_parts = [part for part in (origin_note, text) if part]
-    if attachment_note and not has_image:
+    video = message.get("video") or {}
+    if attachment_note and not has_image and not video.get("file_id"):
         text_parts.append(f"[Вложение: {attachment_note}]")
 
     inputs = []
@@ -1243,6 +1245,21 @@ def message_inputs(message):
                 "Используй этот путь для чтения вложения.]"
             )})
 
+    if video.get("file_id"):
+        name = str(video.get("file_name") or "video.mp4")
+        try:
+            path = download_telegram_file(
+                video["file_id"], name, chat_id=chat_id, file_size=video.get("file_size"),
+            )
+        except AttachmentDownloadError as exc:
+            add_attachment_failure(inputs, failures, exc)
+        else:
+            paths.append(path)
+            inputs.append({"type": "text", "text": f"[{t('video_attached', path=path)}]"})
+            transcript = speech.transcribe_video_audio(path, duration=video.get("duration"))
+            inputs.append({"type": "text", "text": f"[{t('video_audio_transcript', text=transcript)}]"})
+            inputs.append({"type": "text", "text": f"[{t('video_frames_hint', path=path)}]"})
+
     voice = message.get("voice") or message.get("audio")
     if voice:
         if not voice.get("file_id"):
@@ -1250,10 +1267,8 @@ def message_inputs(message):
             # a downloadable file.  Preserve the attachment note already
             # added above rather than pretending it was transcribed.
             return inputs, paths, failures
-        try:
-            import faster_whisper  # noqa: F401
-        except ImportError as exc:
-            raise UnsupportedAttachmentError(t("attachment_voice_unsupported")) from exc
+        if not speech.voice_transcription_available():
+            raise UnsupportedAttachmentError(t("attachment_voice_unsupported"))
         try:
             path = download_telegram_file(
                 voice["file_id"], "voice.ogg", chat_id=chat_id, file_size=voice.get("file_size"),
@@ -1262,7 +1277,7 @@ def message_inputs(message):
             add_attachment_failure(inputs, failures, exc)
             return inputs, paths, failures
         paths.append(path)
-        transcript = transcribe_voice(path)
+        transcript = speech.transcribe_audio(path)
         if not transcript:
             raise UnsupportedAttachmentError(t("attachment_voice_transcription_failed"))
         inputs.append({"type": "text", "text": f"[Расшифровка голосового сообщения]\n{transcript}"})
@@ -1818,6 +1833,9 @@ def transcribe_voice(path):
             _whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
         segments, _info = _whisper_model.transcribe(path, beam_size=5)
         return " ".join(segment.text.strip() for segment in segments).strip()
+
+
+speech.set_local_transcriber(transcribe_voice)
 
 
 def edit_plain(chat_id, message_id, text):
@@ -4917,10 +4935,10 @@ def process_message_inputs(runtime, message):
 
 
 # Fields message_inputs() actually downloads. has_media (used for command
-# routing) is broader -- video/animation/sticker/video_note never reach
+# routing) is broader -- animation/sticker/video_note never reach
 # download_telegram_file, so counting them here would promise a download
 # status update that never arrives.
-DOWNLOADED_MEDIA_FIELDS = ("photo", "document", "voice", "audio")
+DOWNLOADED_MEDIA_FIELDS = ("photo", "document", "video", "voice", "audio")
 DOWNLOAD_STATUS_EDIT_MIN_INTERVAL_S = 1.0
 
 

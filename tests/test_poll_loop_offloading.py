@@ -4,7 +4,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -115,9 +114,9 @@ class PollLoopOffloadingTests(unittest.TestCase):
 
         voice = {"chat": {"id": 1}, "from": {"id": 1},
                  "voice": {"file_id": "voice-1", "duration": 3}}
-        with patch.dict(sys.modules, {"faster_whisper": types.ModuleType("faster_whisper")}), \
+        with patch.object(bot.speech, "voice_transcription_available", return_value=True), \
                 patch.object(bot, "download_telegram_file", return_value="/tmp/voice.ogg"), \
-                patch.object(bot, "transcribe_voice", side_effect=transcribe), \
+                patch.object(bot.speech, "transcribe_audio", side_effect=transcribe), \
                 patch.object(bot, "queue_message", side_effect=lambda *_args: done.set()):
             self.run_batch(voice, done)
 

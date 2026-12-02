@@ -428,9 +428,11 @@ class ProcessEnvironmentTests(unittest.TestCase):
             "CODEX_BOT_STATE_FILE": "/tmp/state.json",
             "CODEX_BOT_PRIVATE": "bot-secret",
         }
-        with patch.dict(os.environ, inherited, clear=True):
-            runtime = bot.TenantRuntime(bot.OWNER_ID)
-            child_env = bot.get_app_server(runtime).env
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.dict(os.environ, inherited, clear=True), \
+                    patch.object(bot, "ACCOUNTS_DIR", Path(temp_dir) / "accounts"):
+                runtime = bot.TenantRuntime(bot.OWNER_ID)
+                child_env = bot.get_app_server(runtime).env
 
         for key, value in inherited.items():
             if key not in bot.CHILD_ENV_KEYS:
@@ -535,6 +537,8 @@ class BridgeExecTests(unittest.TestCase):
             ]
             with patch.object(bridge_exec, "external_request_path", return_value=str(request_path)), \
                     patch.object(bridge_exec, "poll_until_done", side_effect=fake_poll), \
+                    patch.object(bridge_exec, "load_dotenv", return_value={}), \
+                    patch.dict(os.environ, {"CHAT_ID": ""}), \
                     patch.object(sys, "argv", argv):
                 bridge_exec.main()
 

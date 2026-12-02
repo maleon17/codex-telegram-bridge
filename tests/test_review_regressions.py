@@ -6,7 +6,6 @@ import sys
 import tempfile
 import threading
 import unittest
-import builtins
 from pathlib import Path
 from unittest.mock import patch
 
@@ -270,14 +269,8 @@ class IncomingFileTests(unittest.TestCase):
         self.assertTrue(any(str(path) in value.get("text", "") for value in inputs))
 
     def test_voice_without_faster_whisper_is_explicitly_rejected(self):
-        original_import = builtins.__import__
-
-        def no_whisper(name, *args, **kwargs):
-            if name == "faster_whisper":
-                raise ImportError("not installed")
-            return original_import(name, *args, **kwargs)
-
-        with patch("builtins.__import__", side_effect=no_whisper):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}), \
+                patch.object(bot.speech, "local_voice_transcription_available", return_value=False):
             with self.assertRaisesRegex(bot.UnsupportedAttachmentError, "не поддерживаются"):
                 bot.message_inputs({"chat": {"id": 1}, "voice": {"file_id": "v"}})
 
