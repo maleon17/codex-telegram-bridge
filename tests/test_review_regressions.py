@@ -276,6 +276,120 @@ class IncomingFileTests(unittest.TestCase):
 
 
 class RichDeliveryTests(unittest.TestCase):
+    def test_incoming_message_ids_track_maximum_before_queueing(self):
+        runtime = bot.TenantRuntime(60)
+        def queued(_runtime, _message):
+            self.assertEqual(bot._latest_incoming_message_id(60), 101)
+        with patch.object(bot, "load_whitelist", return_value={"60"}), \
+                patch.object(bot, "tenant_isolated", return_value=False), \
+                patch.object(bot, "account_is_ready", return_value=True), \
+                patch.object(bot, "get_tenant", return_value=runtime), \
+                patch.object(bot, "queue_local_message", side_effect=queued):
+            bot.handle_message({"chat": {"id": 60}, "from": {"id": 60},
+                                "message_id": 101, "text": "hello"})
+            bot.handle_message({"chat": {"id": 60}, "from": {"id": 60},
+                                "message_id": 99, "text": "earlier"})
+        self.assertEqual(bot._latest_incoming_message_id(60), 101)
+
+    def test_progress_is_removed_when_a_later_user_message_arrives(self):
+        bot._remember_incoming_message(61, 101)
+        view = bot.TurnView(61, progress_msg_id=100)
+        view.items = [{"type": "agent_message", "text": "answer"}]
+        calls = []
+        with patch.object(bot, "tg_call", side_effect=lambda method, args: calls.append((method, args)) or {"ok": True}), \
+                patch.object(bot, "send_rich", return_value={"ok": True}) as send, \
+                patch.object(bot, "edit_rich") as edit, patch.object(bot, "write_last_turn"):
+            view.deliver()
+        self.assertEqual(calls[0], ("deleteMessage", {"chat_id": 61, "message_id": 100}))
+        send.assert_called_once_with(61, "answer")
+        edit.assert_not_called()
+
+    def test_progress_still_becomes_answer_without_later_input(self):
+        view = bot.TurnView(62, progress_msg_id=100)
+        view.items = [{"type": "agent_message", "text": "answer"}]
+        with patch.object(bot, "edit_rich", return_value={"ok": True}) as edit, \
+                patch.object(bot, "send_rich") as send, patch.object(bot, "tg_call") as tg, \
+                patch.object(bot, "write_last_turn"):
+            view.deliver()
+        edit.assert_called_once_with(62, 100, "answer")
+        send.assert_not_called()
+        tg.assert_not_called()
+
+    def test_process_steps_keep_existing_progress_and_new_answer(self):
+        bot._remember_incoming_message(63, 101)
+        view = bot.TurnView(63, progress_msg_id=100)
+        view.items = [{"type": "agent_message", "text": "answer"}]
+        view.process_items = [{"type": "reasoning", "text": "step"}]
+        with patch.object(bot, "edit_rich", return_value={"ok": True}) as edit, \
+                patch.object(bot, "send_rich", return_value={"ok": True}) as send, \
+                patch.object(bot, "tg_call") as tg, patch.object(bot, "write_last_turn"):
+            view.deliver()
+        self.assertEqual(edit.call_count, 1)
+        self.assertEqual(edit.call_args.args[:2], (63, 100))
+        send.assert_called_once_with(63, "answer")
+        tg.assert_not_called()
+
+    def test_attachment_bubble_uses_same_progress_rule(self):
+        runtime = bot.TenantRuntime(64)
+        runtime.pending_progress_msg_id = 100
+        bot._remember_incoming_message(64, 101)
+        view = bot.TurnView(runtime.chat_id, progress_msg_id=runtime.pending_progress_msg_id)
+        view.items = [{"type": "agent_message", "text": "answer"}]
+        with patch.object(bot, "tg_call", return_value={"ok": True}) as tg, \
+                patch.object(bot, "send_rich", return_value={"ok": True}) as send, \
+                patch.object(bot, "edit_rich") as edit, patch.object(bot, "write_last_turn"):
+            view.deliver()
+        tg.assert_called_once_with("deleteMessage", {"chat_id": 64, "message_id": 100})
+        send.assert_called_once_with(64, "answer")
+        edit.assert_not_called()
+
+    def test_failed_head_keeps_later_answer_in_order(self):
+        first = bot.TurnView(65)
+        first.items = [{"type": "agent_message", "text": "first"}]
+        second = bot.TurnView(65)
+        second.items = [{"type": "agent_message", "text": "second"}]
+        with patch.object(bot, "send_rich", side_effect=[{"ok": False, "error_code": 429},
+                                                        {"ok": True}, {"ok": True}]) as send, \
+                patch.object(bot, "write_last_turn"):
+            first.deliver()
+            second.deliver()
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(bot.chat_state(65)["pending_delivery_queue"][0]["text"], "second")
+            pending = bot.chat_state(65)["pending_delivery"]
+            bot.update_state(65, pending_delivery=dict(pending, next_retry_at=0))
+            bot.retry_pending_deliveries()
+            self.assertEqual(bot.chat_state(65)["pending_delivery"]["text"], "second")
+            bot.retry_pending_deliveries()
+        self.assertEqual([call.args[1] for call in send.call_args_list], ["first", "first", "second"])
+        self.assertIsNone(bot.chat_state(65)["pending_delivery"])
+        self.assertEqual(bot.chat_state(65)["pending_delivery_queue"], [])
+
+    def test_legacy_head_and_new_queue_entry(self):
+        bot.update_state(66, pending_delivery={"chat_id": 66, "text": "old", "delegated": False,
+                                               "parts": ["old"], "next_part": 0, "next_retry_at": 0})
+        self.assertIsNone(bot._set_pending_delivery(66, 66, "new", False))
+        with patch.object(bot, "send_rich", return_value={"ok": True}) as send, \
+                patch.object(bot, "write_last_turn"):
+            bot.retry_pending_deliveries()
+            bot.retry_pending_deliveries()
+        self.assertEqual([call.args[1] for call in send.call_args_list], ["old", "new"])
+        self.assertIsNone(bot.chat_state(66)["pending_delivery"])
+
+    def test_giving_up_promotes_next_delivery(self):
+        bot._set_pending_delivery(67, 67, "blocked", False)
+        bot._set_pending_delivery(67, 67, "next", False)
+        head = bot.chat_state(67)["pending_delivery"]
+        bot.update_state(67, pending_delivery=dict(head, attempts=bot.DELIVERY_MAX_ATTEMPTS - 1,
+                                                   next_retry_at=0))
+        with patch.object(bot, "send_rich", side_effect=[{"ok": False}, {"ok": True}]) as send, \
+                patch.object(bot, "write_last_turn") as last_turn:
+            bot.retry_pending_deliveries()
+            self.assertEqual(bot.chat_state(67)["pending_delivery"]["text"], "next")
+            bot.retry_pending_deliveries()
+        self.assertEqual([call.args[1] for call in send.call_args_list], ["blocked", "next"])
+        self.assertIsNone(bot.chat_state(67)["pending_delivery"])
+        last_turn.assert_any_call(67, "blocked", delegated=False, ok=False)
+
     def test_final_rich_text_is_chunked_without_open_fences(self):
         calls = []
         text = "intro\n\n```python\n" + ("x" * (bot.RICH_MAX_CHARS + 20)) + "\n```\n\noutro"

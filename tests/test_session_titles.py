@@ -219,14 +219,14 @@ class SessionTitleTests(unittest.TestCase):
         delegated.usage = {"input_tokens": 1}
         with patch.object(self.bot, "_deliver_pending", return_value={"ok": True}):
             delegated.deliver()
-        text = self.bot.chat_state(runtime.state_key)["pending_delivery"]["text"]
+        text = self.bot.chat_state(runtime.state_key)["pending_delivery_queue"][0]["text"]
         self.assertEqual(text.count("new-thre"), 1)
         self.bot.save_thread_id(runtime.state_key, None)
         empty = self.bot.TurnView(2, state_key=runtime.state_key)
         empty.usage = {"input_tokens": 1}
         with patch.object(self.bot, "_deliver_pending", return_value={"ok": True}):
             empty.deliver()
-        self.assertNotIn("сессия:", self.bot.chat_state(runtime.state_key)["pending_delivery"]["text"])
+        self.assertNotIn("сессия:", self.bot.chat_state(runtime.state_key)["pending_delivery_queue"][1]["text"])
 
     def test_title_notification_updates_only_current_thread(self):
         runtime = self.bot.get_tenant(2)

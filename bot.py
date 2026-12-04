@@ -451,6 +451,24 @@ isolated_delegate_watchers = set()
 # Each chat gets its own worker so that later updates cannot overtake that
 # download, while independent chats continue immediately.
 local_message_queues = {}
+_incoming_message_lock = threading.Lock()
+_latest_incoming_message_ids = {}
+
+
+def _remember_incoming_message(chat_id, message_id):
+    if not isinstance(message_id, int):
+        return
+    with _incoming_message_lock:
+        _latest_incoming_message_ids[chat_id] = max(
+            message_id, _latest_incoming_message_ids.get(chat_id, 0),
+        )
+
+
+def _latest_incoming_message_id(chat_id):
+    with _incoming_message_lock:
+        return _latest_incoming_message_ids.get(chat_id, 0)
+
+
 # chat_id -> message ids produced by /persona.  This is not a conversational
 # stage: a reply remains valid whenever it references one of these snapshots.
 persona_message_ids = {}
@@ -1405,15 +1423,34 @@ _delivering_keys = set()
 def _set_pending_delivery(state_key, chat_id, answer, delegated):
     # The turn itself makes the first attempt right away; the background
     # retry loop only picks the entry up once next_retry_at has passed.
-    update_state(state_key, pending_delivery={
+    delivery = {
         "chat_id": int(chat_id), "text": answer, "delegated": bool(delegated),
         "parts": split_rich_text(answer), "next_part": 0,
         "attempts": 0, "next_retry_at": time.time() + DELIVERY_FIRST_RETRY_S,
-    })
+        "delivery_id": uuid.uuid4().hex,
+    }
+    with state_lock:
+        entry = state_db["chats"].setdefault(str(state_key), {})
+        if entry.get("pending_delivery"):
+            entry.setdefault("pending_delivery_queue", []).append(delivery)
+            active = False
+        else:
+            entry["pending_delivery"] = delivery
+            active = True
+        _save_state_locked()
+    return delivery if active else None
+
+
+def _advance_pending_delivery(state_key):
+    with state_lock:
+        entry = state_db["chats"].setdefault(str(state_key), {})
+        queue = entry.get("pending_delivery_queue") or []
+        entry["pending_delivery"] = dict(queue.pop(0), next_retry_at=0) if queue else None
+        _save_state_locked()
 
 
 def _confirm_delivery(state_key, chat_id, answer, delegated):
-    update_state(state_key, pending_delivery=None)
+    _advance_pending_delivery(state_key)
     write_last_turn(chat_id, answer, delegated=delegated, ok=True)
 
 
@@ -1423,7 +1460,7 @@ def _schedule_delivery_retry(state_key, delivery, parts, next_part):
     delegated = bool(delivery.get("delegated"))
     if attempts >= DELIVERY_MAX_ATTEMPTS:
         log(f"Giving up delivering final answer for {state_key} after {attempts} attempts")
-        update_state(state_key, pending_delivery=None)
+        _advance_pending_delivery(state_key)
         write_last_turn(chat_id, answer, delegated=delegated, ok=False)
         return
     update_state(state_key, pending_delivery=dict(
@@ -1450,10 +1487,15 @@ def _deliver_pending(state_key, delivery, progress_message_id=None):
 
 
 def _deliver_pending_exclusive(state_key, delivery, progress_message_id):
+    with state_lock:
+        current = state_db["chats"].get(str(state_key), {}).get("pending_delivery")
+        if not isinstance(current, dict) or current.get("delivery_id") != delivery.get("delivery_id") or (
+                not current.get("delivery_id") and current != delivery):
+            return {"ok": False, "in_flight": True, "description": "delivery is no longer head"}
     _set_chat_language(state_key)
     chat_id, answer = delivery.get("chat_id"), delivery.get("text")
     if not isinstance(chat_id, int) or not isinstance(answer, str):
-        update_state(state_key, pending_delivery=None)
+        _advance_pending_delivery(state_key)
         return {"ok": False, "description": "invalid pending delivery"}
     parts = delivery.get("parts")
     if not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
@@ -2571,9 +2613,11 @@ class TurnView:
                     session_usage=None,
                     context_window=None,
                 )
-        _set_pending_delivery(self.state_key, self.chat_id, answer, self.delegated)
-        with state_lock:
-            delivery = dict(chat_state(self.state_key).get("pending_delivery") or {})
+        delivery = _set_pending_delivery(self.state_key, self.chat_id, answer, self.delegated)
+        user_wrote_after_progress = (
+            self.progress_msg_id is not None
+            and _latest_incoming_message_id(self.chat_id) > self.progress_msg_id
+        )
 
         if process_items:
             process_steps = [
@@ -2606,11 +2650,17 @@ class TurnView:
             # edited card (matching a since-reverted change on the Claude
             # bridge side) silently killed the "your answer is ready"
             # notification for every tool-using turn.
-            result = _deliver_pending(self.state_key, delivery)
+            result = _deliver_pending(self.state_key, delivery) if delivery else {"ok": False, "in_flight": True}
         elif self.progress_msg_id is not None:
-            result = _deliver_pending(self.state_key, delivery, self.progress_msg_id)
+            if user_wrote_after_progress:
+                try:
+                    tg_call("deleteMessage", {"chat_id": self.chat_id, "message_id": self.progress_msg_id})
+                except Exception:
+                    pass
+            result = (_deliver_pending(self.state_key, delivery, None if user_wrote_after_progress else self.progress_msg_id)
+                      if delivery else {"ok": False, "in_flight": True})
         else:
-            result = _deliver_pending(self.state_key, delivery)
+            result = _deliver_pending(self.state_key, delivery) if delivery else {"ok": False, "in_flight": True}
         if result.get("ok"):
             for image_path in self.generated_image_paths:
                 image_result = send_photo(self.chat_id, image_path)
@@ -5065,6 +5115,8 @@ def handle_message(message):
         if chat_id:
             send_plain(chat_id, t('access_denied'))
         return
+    # Every message of an allowed user counts for ordering (commands too), not only prompts.
+    _remember_incoming_message(chat_id, message.get("message_id"))
     if tenant_isolated(chat_id):
         try:
             ensure_tenant(chat_id)
